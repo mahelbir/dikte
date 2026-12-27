@@ -32,6 +32,7 @@ import time
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from . import mac_window
+from .config import DICTATION_SLOTS
 from .i18n import t
 
 DESKTOP_ID = "dikte-toggle.desktop"
@@ -68,6 +69,13 @@ SHORTCUTS = {
     "assist": Shortcut("assist", ASSIST_DESKTOP_ID,
                        "Dikte: ask about the selected text",
                        "selection_assist_shortcut", ""),
+}
+
+_DICTATION_EXTRAS = {
+    slot: SHORTCUTS["toggle"]._replace(
+        desktop_id=f"dikte-toggle-{number}.desktop",
+        setting="shortcut_extras", fallback="")
+    for number, slot in enumerate(DICTATION_SLOTS[1:], 2)
 }
 
 # The fallbacks above are Linux's. macOS holds Ctrl+Space for the input-source
@@ -124,6 +132,12 @@ def parse_shortcut(text):
 _REGISTERED = {}
 
 
+def _record_shortcut(which: str, combo: str) -> None:
+    spec = shortcut_spec(which)
+    if spec:
+        _REGISTERED[spec.desktop_id] = combo
+
+
 # --- built-in listener ----------------------------------------------------
 
 class EvdevHotkey(QObject):
@@ -176,10 +190,9 @@ class EvdevHotkey(QObject):
             ))
             return False
         self._bindings = parsed
-        for name, shortcut in bindings.items():
-            spec = SHORTCUTS.get(name)
-            if spec and shortcut:
-                _REGISTERED[spec.desktop_id] = shortcut
+        for matches in parsed.values():
+            for _, name in matches:
+                _record_shortcut(name, bindings[name])
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, args=(devices,), daemon=True)
         self._thread.start()
@@ -533,9 +546,7 @@ class CarbonHotkey(QObject):
                     continue
                 self._registrations.append(reference)
                 self._names[identifier] = name
-            spec = SHORTCUTS.get(name)
-            if spec:
-                _REGISTERED[spec.desktop_id] = shortcut
+            _record_shortcut(name, shortcut)
         return self.running
 
     def stop(self):
@@ -752,9 +763,7 @@ class WinHotkey(QObject):
             if user32.RegisterHotKey(None, identifier,
                                      modifiers | WIN_MOD_NOREPEAT, key):
                 names[identifier] = name
-                spec = SHORTCUTS.get(name)
-                if spec:
-                    _REGISTERED[spec.desktop_id] = shortcut
+                _record_shortcut(name, shortcut)
             else:
                 # This is the conflict warning on Windows: there is no list to
                 # read beforehand, the answer comes from asking for the key.
@@ -947,6 +956,25 @@ def listener(parent=None):
     return EvdevHotkey(parent)
 
 
+def shortcut_spec(which: str) -> Shortcut | None:
+    return SHORTCUTS.get(which) or _DICTATION_EXTRAS.get(which)
+
+
+def dictation_shortcuts(conf) -> dict[str, str]:
+    shortcuts = {"toggle": conf.get("shortcut", "")}
+    for slot, combo in zip(_DICTATION_EXTRAS, conf.get("shortcut_extras", [])):
+        if combo:
+            shortcuts[slot] = combo
+    return shortcuts
+
+
+def configured_shortcuts(conf) -> dict[str, str]:
+    shortcuts = {name: conf.get(spec.setting, "")
+                 for name, spec in SHORTCUTS.items()}
+    shortcuts.update(dictation_shortcuts(conf))
+    return shortcuts
+
+
 def default_combo(which):
     """What to register for `which` when the setting has been cleared.
 
@@ -961,11 +989,18 @@ def default_combo(which):
 
 def valid_shortcut(text):
     """Whether this machine can bind the combination as it was typed."""
+    return shortcut_identity(text) is not None
+
+
+def shortcut_identity(combo: str) -> tuple | None:
     if _macos():
-        return parse_macos_shortcut(text)[1] is not None
-    if _windows():
-        return parse_windows_shortcut(text)[1] is not None
-    return parse_shortcut(text)[1] is not None
+        modifiers, code = parse_macos_shortcut(combo)
+    elif _windows():
+        modifiers, code = parse_windows_shortcut(combo)
+    else:
+        modifiers, code = parse_shortcut(combo)
+        modifiers = frozenset(modifiers or ())
+    return (modifiers, code) if code is not None else None
 
 
 def installs_shortcuts():
