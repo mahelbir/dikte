@@ -24,6 +24,7 @@ _MACOS = sys.platform == "darwin"
 DICTATION_LIMIT = 10
 DICTATION_SLOTS = ("toggle", *(f"toggle_{slot}"
                                for slot in range(2, DICTATION_LIMIT + 1)))
+SHORTCUT_MODES = ("toggle", "hold", "hybrid")
 
 # In paths.py rather than here, because ggml.py needs the same answer and
 # cannot ask this module: the import already runs the other way.
@@ -577,6 +578,7 @@ DEFAULTS = {
     # so there Dikte starts on a combination a stock system leaves free.
     "shortcut": "Ctrl+Option+Space" if _MACOS else "Ctrl+Space",
     "shortcut_extras": [],
+    "shortcut_modes": {},
     # Ctrl+Alt+Space rather than Escape: the combination the recording started
     # with, one modifier along. Escape belongs to whatever window has focus, and
     # while you are dictating something else usually has it. On a Mac that same
@@ -723,6 +725,7 @@ def _replace_with_retry(tmp, target):
 # rather than reaching code that would trip over it.
 _SHAPES = {
     "shortcut_extras": list,
+    "shortcut_modes": dict,
     "openrouter_mai_clean": bool,
     "overlay_lengths": bool,
     "dictionary_learning": bool,
@@ -743,6 +746,15 @@ _CORNER_MIGRATION = {
     "sol-alt": "bottom-left", "sağ-alt": "bottom-right",
     "sol-üst": "top-left", "sağ-üst": "top-right",
 }
+
+
+def shortcut_mode(conf, name: str) -> str:
+    modes = conf.get("shortcut_modes", {})
+    if name in DICTATION_SLOTS and isinstance(modes, dict):
+        mode = modes.get(name)
+        if mode in SHORTCUT_MODES:
+            return mode
+    return "toggle"
 
 
 def _local_thread_count(value):
@@ -809,6 +821,10 @@ class Config:
             combo.strip() if isinstance(combo, str) else ""
             for combo in self.data["shortcut_extras"][:DICTATION_LIMIT - 1]
         ]
+        self.data["shortcut_modes"] = {
+            slot: mode for slot in DICTATION_SLOTS
+            if (mode := shortcut_mode(self, slot)) != "toggle"
+        }
         stored_prompt = self.data["cleanup_prompt"].strip()
         if stored_prompt and _fingerprint(stored_prompt) in LEGACY_PROMPTS:
             self.data["cleanup_prompt"] = ""

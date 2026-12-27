@@ -27,6 +27,20 @@ from tests.support import DikteTest, posix_only
 
 
 class Loading(DikteTest):
+    def test_only_dictation_slots_keep_non_default_modes(self):
+        self.write_config({"shortcut_modes": []})
+        self.assertEqual(cfg.Config()["shortcut_modes"], {})
+        self.write_config({"shortcut_modes": {
+            "toggle": "hold", "toggle_2": "toggle", "toggle_3": [],
+            "toggle_10": "hybrid", "toggle_11": "hold", "ask": "hold",
+        }})
+        conf = cfg.Config()
+        conf.save()
+        self.assertEqual(cfg.Config()["shortcut_modes"],
+                         {"toggle": "hold", "toggle_10": "hybrid"})
+        self.assertEqual(cfg.shortcut_mode(conf, "toggle_10"), "hybrid")
+        self.assertEqual(cfg.shortcut_mode(conf, "toggle_3"), "toggle")
+
     def test_android_can_read_the_prompts_without_desktop_packages(self):
         subprocess.run(
             [sys.executable, "-B", "-S", "-c", "from dikte import config"],
